@@ -21,7 +21,7 @@ var addCmd = &cobra.Command{
 	Short: "Create a new worktree",
 	Long: `Create a new worktree. With no arguments, opens an interactive picker to
 select from remote branches or create a new branch. Common git worktree add
-flags are supported; see the options below.
+flags are supported; --detach, --guess-remote and --orphan require a path.
 
 Always fetches from the remote before creating the worktree. When using -b/-B,
 upstream tracking is set automatically if the branch exists on the remote.
@@ -64,7 +64,12 @@ func runAdd(cmd *cobra.Command, args []string) error {
 
 	interactive := len(args) == 0 && !cmd.Flags().Changed("branch") && !cmd.Flags().Changed("force-branch")
 	if interactive {
-		createdPath, err = runAddInteractive(root)
+		for _, flag := range []string{"detach", "guess-remote", "orphan"} {
+			if boolFlag(cmd, flag) {
+				return fmt.Errorf("--%s requires an explicit worktree path", flag)
+			}
+		}
+		createdPath, err = runAddInteractive(cmd, root)
 		// Cancelling the picker or a prompt is a choice, not a failure.
 		if ui.IsCanceled(err) {
 			ui.Cancelled()
@@ -76,7 +81,7 @@ func runAdd(cmd *cobra.Command, args []string) error {
 	} else {
 		remote := worktree.DefaultRemoteIn(root)
 		if remote != "" {
-			if err := ui.SpinWithOutputRawContext(fmt.Sprintf("Fetching from %s", remote), func(ctx context.Context, w io.Writer) error {
+			if err := ui.SpinWithOutputRawContext(fmt.Sprintf("Fetching from %s", git.RedactURLs(remote)), func(ctx context.Context, w io.Writer) error {
 				return git.RunInToContext(ctx, root, w, "fetch", remote, "--prune")
 			}); err != nil {
 				return err
@@ -103,8 +108,8 @@ func fetchInteractiveBranches() error {
 	})
 }
 
-func runAddInteractive(root string) (string, error) {
-	items, err := loadInteractiveAddItems(context.Background())
+func runAddInteractive(cmd *cobra.Command, root string) (string, error) {
+	items, err := loadInteractiveAddItems(cmd.Context(), boolFlag(cmd, "force"))
 	if err != nil {
 		return "", err
 	}
@@ -128,7 +133,7 @@ func runAddInteractive(root string) (string, error) {
 	selected := result.Items[0]
 
 	if selected.Value == createNewBranchValue {
-		return createNewBranch(root)
+		return createNewBranch(cmd, root)
 	}
 
 	remote, branch := splitRemoteBranchRef(selected.Value)
@@ -144,13 +149,19 @@ func runAddInteractive(root string) (string, error) {
 	wtPath = addPath(root, wtPath)
 	_, existsErr := git.QueryIn(root, "show-ref", "--verify", "refs/heads/"+branch)
 	existing := existsErr == nil
+	gitArgs := worktreeAddArgs(cmd)
+	if existing {
+		if boolFlag(cmd, "no-track") {
+			return "", fmt.Errorf("--no-track requires a new branch; %s already exists", branch)
+		}
+		gitArgs = append(gitArgs, "--", wtPath, branch)
+	} else {
+		gitArgs = append(gitArgs, "-b", branch, "--", wtPath, selected.Value)
+	}
 	err = runAddLifecycle(root, wtPath, branch, func() error {
 		// Create worktree from selected remote branch.
 		if err := ui.SpinWithOutputContext(fmt.Sprintf("Creating worktree for %s", ui.Accent(branch)), func(ctx context.Context, w io.Writer) error {
-			if existing {
-				return git.RunInToContext(ctx, root, w, "worktree", "add", "--", wtPath, branch)
-			}
-			return git.RunInToContext(ctx, root, w, "worktree", "add", "-b", branch, "--", wtPath, selected.Value)
+			return git.RunInToContext(ctx, root, w, gitArgs...)
 		}); err != nil {
 			return err
 		}
@@ -160,7 +171,9 @@ func runAddInteractive(root string) (string, error) {
 			warnReusedLocalBranch(root, branch, selected.Value)
 			return nil
 		}
-		// Set upstream tracking.
+		if boolFlag(cmd, "no-track") {
+			return nil
+		}
 		return ui.SpinWithOutputContext(fmt.Sprintf("Setting upstream to %s", ui.Accent(selected.Value)), func(ctx context.Context, w io.Writer) error {
 			return git.RunInToContext(ctx, root, w, "branch", "--set-upstream-to="+selected.Value, branch)
 		})
@@ -186,7 +199,7 @@ func warnReusedLocalBranch(root, branch, selected string) {
 		branch, local, selected, remote, branch, selected)
 }
 
-func createNewBranch(root string) (string, error) {
+func createNewBranch(cmd *cobra.Command, root string) (string, error) {
 	branchName, err := ui.PromptInputResult("Enter new branch name:")
 	if err != nil {
 		return "", err
@@ -204,7 +217,8 @@ func createNewBranch(root string) (string, error) {
 	wtPath = addPath(root, wtPath)
 	err = runAddLifecycle(root, wtPath, branchName, func() error {
 		return ui.SpinWithOutputContext(fmt.Sprintf("Creating worktree for %s", ui.Accent(branchName)), func(ctx context.Context, w io.Writer) error {
-			return git.RunInToContext(ctx, root, w, "worktree", "add", "-b", branchName, "--", wtPath)
+			args := append(worktreeAddArgs(cmd), "-b", branchName, "--", wtPath)
+			return git.RunInToContext(ctx, root, w, args...)
 		})
 	})
 	if err != nil {
@@ -231,21 +245,8 @@ func addPath(root, path string) string {
 	return filepath.Join(root, path)
 }
 
-func runAddDirect(cmd *cobra.Command, args []string, remote, root string) (string, error) {
-	args = append([]string(nil), args...)
-	if len(args) > 0 {
-		args[0] = addPath(root, args[0])
-	}
-	var gitArgs []string
-
-	branch, _ := cmd.Flags().GetString("branch")
-	if branch != "" {
-		gitArgs = append(gitArgs, "-b", branch)
-	}
-	forceBranch, _ := cmd.Flags().GetString("force-branch")
-	if forceBranch != "" {
-		gitArgs = append(gitArgs, "-B", forceBranch)
-	}
+func worktreeAddArgs(cmd *cobra.Command) []string {
+	gitArgs := []string{"worktree", "add"}
 	if reason, _ := cmd.Flags().GetString("reason"); reason != "" {
 		gitArgs = append(gitArgs, "--reason", reason)
 	}
@@ -255,7 +256,24 @@ func runAddDirect(cmd *cobra.Command, args []string, remote, root string) (strin
 			gitArgs = append(gitArgs, "--"+name)
 		}
 	}
+	return gitArgs
+}
 
+func runAddDirect(cmd *cobra.Command, args []string, remote, root string) (string, error) {
+	args = append([]string(nil), args...)
+	if len(args) > 0 {
+		args[0] = addPath(root, args[0])
+	}
+	gitArgs := worktreeAddArgs(cmd)
+
+	branch, _ := cmd.Flags().GetString("branch")
+	if branch != "" {
+		gitArgs = append(gitArgs, "-b", branch)
+	}
+	forceBranch, _ := cmd.Flags().GetString("force-branch")
+	if forceBranch != "" {
+		gitArgs = append(gitArgs, "-B", forceBranch)
+	}
 	// Append positional args (path, commit-ish).
 	gitArgs = append(gitArgs, "--")
 	gitArgs = append(gitArgs, args...)
@@ -270,11 +288,10 @@ func runAddDirect(cmd *cobra.Command, args []string, remote, root string) (strin
 		trackBranch = forceBranch
 	}
 
-	fullArgs := append([]string{"worktree", "add"}, gitArgs...)
 	err := runAddLifecycle(root, createdPath, trackBranch, func() error {
 		// Create the worktree.
 		if err := ui.SpinWithOutputContext("Creating worktree", func(ctx context.Context, w io.Writer) error {
-			return git.RunInToContext(ctx, root, w, fullArgs...)
+			return git.RunInToContext(ctx, root, w, gitArgs...)
 		}); err != nil {
 			return err
 		}
@@ -282,7 +299,7 @@ func runAddDirect(cmd *cobra.Command, args []string, remote, root string) (strin
 		// Set upstream tracking if -b/-B was used.
 		if trackBranch != "" && remote != "" && !boolFlag(cmd, "no-track") {
 			if _, err := git.QueryIn(root, "rev-parse", "--verify", "refs/remotes/"+remote+"/"+trackBranch); err == nil {
-				if err := ui.SpinWithOutputContext(fmt.Sprintf("Setting upstream to %s", ui.Accent(remote+"/"+trackBranch)), func(ctx context.Context, w io.Writer) error {
+				if err := ui.SpinWithOutputContext(fmt.Sprintf("Setting upstream to %s", ui.Accent(git.RedactURLs(remote)+"/"+trackBranch)), func(ctx context.Context, w io.Writer) error {
 					return git.RunInToContext(ctx, root, w, "branch", "--set-upstream-to="+remote+"/"+trackBranch, trackBranch)
 				}); err != nil {
 					return err
@@ -291,7 +308,7 @@ func runAddDirect(cmd *cobra.Command, args []string, remote, root string) (strin
 				fmt.Fprintln(os.Stderr)
 				fmt.Fprintln(os.Stderr, renderCommandHintsSectionFor(os.Stderr, []commandHint{{
 					Action:  fmt.Sprintf("Push %s and set upstream", ui.Accent(trackBranch)),
-					Command: "git push -u " + remote + " " + trackBranch,
+					Command: "git push -u " + git.RedactURLs(remote) + " " + trackBranch,
 				}}))
 			}
 		}

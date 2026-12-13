@@ -110,18 +110,18 @@ func remoteBranchCandidatesToPickerItems(candidates []remoteBranchCandidate) []p
 	return items
 }
 
-func loadInteractiveAddItems(ctx context.Context) ([]picker.Item, error) {
+func loadInteractiveAddItems(ctx context.Context, force bool) ([]picker.Item, error) {
 	if canUseAddPreloadUI() {
-		return runAddPreload(ctx)
+		return runAddPreload(ctx, force)
 	}
 
 	if err := fetchInteractiveBranches(); err != nil {
 		return nil, err
 	}
-	return buildInteractiveAddItems(ctx)
+	return buildInteractiveAddItems(ctx, force)
 }
 
-func buildInteractiveAddItems(ctx context.Context) ([]picker.Item, error) {
+func buildInteractiveAddItems(ctx context.Context, force bool) ([]picker.Item, error) {
 	output, err := git.QueryContext(
 		ctx,
 		"for-each-ref",
@@ -133,7 +133,11 @@ func buildInteractiveAddItems(ctx context.Context) ([]picker.Item, error) {
 		return nil, fmt.Errorf("failed to list remote branches: %w", err)
 	}
 
-	candidates := parseRemoteBranchCandidates(output, checkedOutBranches())
+	var checkedOut map[string]bool
+	if !force {
+		checkedOut = checkedOutBranches()
+	}
+	candidates := parseRemoteBranchCandidates(output, checkedOut)
 	return remoteBranchCandidatesToPickerItems(candidates), nil
 }
 
@@ -149,13 +153,13 @@ func fetchInteractiveBranchesQuiet(ctx context.Context) error {
 	return git.RunToContext(ctx, io.Discard, "fetch", "--all", "--prune")
 }
 
-func runAddPreload(ctx context.Context) ([]picker.Item, error) {
+func runAddPreload(ctx context.Context, force bool) ([]picker.Item, error) {
 	return runPreload(ctx, "Fetching from all remotes…", func(ctx context.Context, update func(phase ui.AsyncPhase, message string)) ([]picker.Item, error) {
 		update(ui.AsyncLoading, "Fetching from all remotes…")
 		if err := fetchInteractiveBranchesQuiet(ctx); err != nil {
 			return nil, err
 		}
 		update(ui.AsyncPartial, "Loading remote branches…")
-		return buildInteractiveAddItems(ctx)
+		return buildInteractiveAddItems(ctx, force)
 	})
 }

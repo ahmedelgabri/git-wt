@@ -29,6 +29,31 @@ cleanup_ignored_worktree() {
 	assert_branch_not_exists feature
 }
 
+@test "remove: sweeping the migrated branch leaves new worktrees based on main" {
+	init_repo_with_remote repo
+	cd repo
+	command git switch -qc feature
+	command git push -qu origin feature
+	printf 'y\n' | "$GIT_WT" migrate
+	(cd main && create_commit later.txt)
+	printf 'cleanup\n' | (cd main && "$GIT_WT" remove --sweep)
+	assert_branch_not_exists feature
+	[ "$(command git symbolic-ref HEAD)" = refs/heads/main ]
+	"$GIT_WT" add -b next next
+	[ -f next/later.txt ]
+}
+
+@test "remove: refuses to orphan bare HEAD without a replacement branch" {
+	init_bare_repo
+	create_worktree_existing main main
+	command git tag saved main
+	run "$GIT_WT" remove main --force <<<y
+	[ "$status" -ne 0 ]
+	[[ "$output" == *"bare HEAD"* ]]
+	[ -d main ]
+	assert_branch_exists main
+}
+
 @test "remove: --merged tolerates ignored build output and local configuration" {
 	cleanup_ignored_worktree --merged
 }

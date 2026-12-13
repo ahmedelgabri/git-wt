@@ -243,6 +243,22 @@ func TestRunToDebug(t *testing.T) {
 	}
 }
 
+func TestDiagnosticWriterRedactsSplitURLsAndPreservesProgress(t *testing.T) {
+	var output strings.Builder
+	w := diagnosticWriter{dest: &output}
+	for _, chunk := range []string{"10%\rfrom https://user:sec", "ret@host/repo\npage https://host/repo?token=secret"} {
+		if _, err := w.Write([]byte(chunk)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := w.flush(); err != nil {
+		t.Fatal(err)
+	}
+	if got, want := output.String(), "10%\rfrom [redacted URL]\npage [redacted URL]"; got != want {
+		t.Fatalf("diagnostic = %q, want %q", got, want)
+	}
+}
+
 func TestRunToNonDebug(t *testing.T) {
 	t.Setenv("DEBUG", "")
 

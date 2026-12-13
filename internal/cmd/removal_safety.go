@@ -49,15 +49,12 @@ func addUnsafeRemoval(problems *[]string, err error) error {
 func validateRemovalSafety(target removalTarget, deleteRemote, cleanup bool) error {
 	var problems []string
 	if _, err := os.Stat(target.path); err == nil {
-		if target.prunable {
-			return fmt.Errorf("worktree %s is marked prunable but its path still exists; inspect its files and run git wt repair %s before removal", target.path, shellQuote(target.path))
-		}
-		dirty, err := worktreeDirty(target.path)
+		blocker, err := removalBlocker(context.Background(), target.path)
 		if err != nil {
 			return err
 		}
-		if dirty {
-			problems = append(problems, fmt.Sprintf("worktree %s contains local files or changes", target.path))
+		if blocker != "" {
+			problems = append(problems, fmt.Sprintf("worktree %s %s", target.path, blocker))
 		}
 	} else if !os.IsNotExist(err) {
 		return err

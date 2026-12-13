@@ -87,6 +87,28 @@ teardown() {
 	[ "$branch" = "remote-only" ]
 }
 
+@test "add: interactive creation honors lock, no-track and no-checkout" {
+	init_bare_repo_with_remote repo
+	cd repo
+	create_remote_branch feature
+	command git branch -D feature --quiet
+	printf '\n' | GIT_WT_SELECT=origin/feature "$GIT_WT" add --no-track --lock --reason paused --no-checkout
+	[ ! -e feature/fixture.txt ]
+	[ "$(command git -C feature branch --show-current)" = feature ]
+	[ -z "$(command git for-each-ref --format='%(upstream)' refs/heads/feature)" ]
+	[[ "$(command git worktree list --porcelain)" == *"locked paused"* ]]
+}
+
+@test "add: interactive new branch honors lock, incompatible flags fail before creation" {
+	init_bare_repo
+	printf 'new\n\n' | GIT_WT_SELECT=__create_new__ "$GIT_WT" add --lock
+	[[ "$(command git worktree list --porcelain)" == *"locked"* ]]
+	run env GIT_WT_SELECT=__create_new__ "$GIT_WT" add --detach <<<'other'
+	[ "$status" -ne 0 ]
+	[[ "$output" == *"--detach"* ]]
+	[ ! -d other ]
+}
+
 @test "add: interactive mode excludes already checked-out branches" {
 	init_bare_repo_with_remote myrepo
 	cd myrepo
@@ -103,10 +125,12 @@ teardown() {
 	command git worktree add -b feature-a feature-a origin/feature-a --quiet
 
 	# feature-a is checked out, so selecting it should cancel (filtered from picker)
-	run env GIT_WT_SELECT="origin/feature-a" "$GIT_WT" add
+	run env GIT_WT_SELECT="origin/feature-a" "$GIT_WT" add <<<feature-a-copy
 	[ "$status" -eq 0 ]
-	# Worktree should NOT be re-created (selection was canceled)
 	[ ! -d "$TEST_DIR/myrepo/feature-a-copy" ]
+
+	GIT_WT_SELECT=origin/feature-a "$GIT_WT" add --force <<<feature-a-copy
+	[ "$(command git -C feature-a-copy branch --show-current)" = feature-a ]
 
 	# feature-b is available, so selecting it should succeed
 	run select_remote_branch origin/feature-b

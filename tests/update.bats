@@ -19,6 +19,21 @@ init_update_repo() {
 	export PATH="$TEST_DIR/bin:$PATH"
 }
 
+@test "update: refuses to pull in a different repository at the registered path" {
+	init_update_repo
+	mv main moved
+	init_repo_with_remote other
+	command git clone -q other-origin main
+	(cd other && create_commit unrelated && command git push -q origin main)
+	run "$GIT_WT" update
+	[ "$status" -ne 0 ]
+	[[ "$output" == *"git wt repair"* ]]
+	[ ! -e main/unrelated ]
+	run "$GIT_WT" doctor
+	[ "$status" -ne 0 ]
+	[[ "$output" == *"Worktree path"* ]]
+}
+
 make_update_diverge() {
 	command git worktree add -b remote-change "$TEST_DIR/remote-change" main --quiet
 	(cd main && create_commit local.txt)

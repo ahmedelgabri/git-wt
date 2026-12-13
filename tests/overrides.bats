@@ -112,6 +112,61 @@ teardown() {
 	[ ! -d feature ]
 }
 
+@test "remote failures and DEBUG do not print URL credentials" {
+	export GIT_ALLOW_PROTOCOL=file
+	url=https://user:EXAMPLE_ONLY@bogus.invalid/org/repo
+	run "$GIT_WT" clone "$url" dest
+	[ "$status" -ne 0 ]
+	[[ "$output" != *EXAMPLE_ONLY* ]]
+	run env DEBUG=1 "$GIT_WT" clone "$url" dest
+	[ "$status" -eq 0 ]
+	[[ "$output" != *EXAMPLE_ONLY* ]]
+
+	init_bare_repo_with_remote repo
+	cd repo
+	create_worktree topic topic
+	command git push -qu origin topic
+	command git config remote.origin.pushurl "$url"
+	run "$GIT_WT" remove --delete-remote topic <<<topic
+	[ "$status" -ne 0 ]
+	[[ "$output" == *"check remote branch origin/topic"* ]]
+	[[ "$output" != *EXAMPLE_ONLY* ]]
+	[ -d topic ]
+}
+
+@test "diagnostics: a raw branch remote URL stays private" {
+	init_bare_repo_with_remote repo
+	cd repo
+	command git remote add second "$TEST_DIR/repo-origin"
+	command git config branch.main.remote https://user:EXAMPLE_ONLY@bogus.invalid/org/repo
+	export GIT_ALLOW_PROTOCOL=file
+	run "$GIT_WT" doctor
+	[ "$status" -eq 0 ]
+	[[ "$output" != *EXAMPLE_ONLY* ]]
+	run "$GIT_WT" remove --merged --dry-run
+	[ "$status" -ne 0 ]
+	[[ "$output" != *EXAMPLE_ONLY* ]]
+	run "$GIT_WT" add -b test test
+	[ "$status" -ne 0 ]
+	[[ "$output" != *EXAMPLE_ONLY* ]]
+	run "$GIT_WT" update
+	[ "$status" -ne 0 ]
+	[[ "$output" != *EXAMPLE_ONLY* ]]
+}
+
+@test "remove: a rejected push does not stream credentials from Git diagnostics" {
+	init_bare_repo_with_remote repo
+	cd repo
+	create_worktree topic topic
+	command git push -qu origin topic
+	printf '%s\n' '#!/bin/sh' 'echo "denied https://EXAMPLE_ONLY@bogus.invalid/org/repo" >&2' 'exit 1' >../repo-origin/hooks/pre-receive
+	chmod +x ../repo-origin/hooks/pre-receive
+	run "$GIT_WT" remove --delete-remote topic <<<topic
+	[ "$status" -ne 0 ]
+	[[ "$output" == *"denied"* ]]
+	[[ "$output" != *EXAMPLE_ONLY* ]]
+}
+
 @test "remove: checks all push destinations before removing anything" {
 	init_bare_repo_with_remote repo
 	cd repo

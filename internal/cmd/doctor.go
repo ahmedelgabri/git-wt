@@ -214,8 +214,8 @@ func walkDoctorChecks(ctx context.Context, repoRoot string, emit func(doctorChec
 	} else {
 		emitCheck(doctorCheck{Level: doctorOK, Name: "Worktree list", Detail: fmt.Sprintf("%d worktree(s)", len(entries))})
 		for _, entry := range entries {
-			if _, err := os.Stat(entry.Path); err != nil {
-				emitCheck(doctorCheck{Level: doctorError, Name: "Worktree path", Detail: fmt.Sprintf("missing path: %s", entry.Path)})
+			if err := worktree.VerifyCheckout(ctx, entry); err != nil {
+				emitCheck(doctorCheck{Level: doctorError, Name: "Worktree path", Detail: err.Error()})
 			}
 		}
 	}
@@ -227,10 +227,10 @@ func walkDoctorChecks(ctx context.Context, repoRoot string, emit func(doctorChec
 	if remote == "" {
 		emitCheck(doctorCheck{Level: doctorWarn, Name: "Default remote", Detail: "no remote configured"})
 	} else {
-		emitCheck(doctorCheck{Level: doctorOK, Name: "Default remote", Detail: remote})
+		emitCheck(doctorCheck{Level: doctorOK, Name: "Default remote", Detail: git.RedactURLs(remote)})
 		defaultBranch := worktree.DefaultBranchInContext(ctx, repoRoot, remote)
 		if defaultBranch == "" {
-			emitCheck(doctorCheck{Level: doctorWarn, Name: "Default branch", Detail: fmt.Sprintf("could not determine default branch for %s", remote)})
+			emitCheck(doctorCheck{Level: doctorWarn, Name: "Default branch", Detail: fmt.Sprintf("could not determine default branch for %s", git.RedactURLs(remote))})
 		} else {
 			emitCheck(doctorCheck{Level: doctorOK, Name: "Default branch", Detail: defaultBranch})
 		}

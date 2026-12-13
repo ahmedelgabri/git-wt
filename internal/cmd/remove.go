@@ -33,9 +33,15 @@ type removalItem struct {
 }
 
 type removeOptions struct {
-	dryRun       bool
-	deleteRemote bool
-	force        bool
+	dryRun           bool
+	deleteRemote     bool
+	force            bool
+	confirmedDiscard bool
+}
+
+// Typing a worktree name only approves discarding that worktree's own changes.
+func (o removeOptions) discardChanges() bool {
+	return o.force || o.confirmedDiscard
 }
 
 type removeFilters struct {
@@ -61,8 +67,10 @@ that work, or press Enter to skip it; the rest of the selection continues.
 Without a terminal such targets are skipped and the command exits 1. --force
 discards without asking, for explicit targets. With --delete-remote, --force
 also deletes remote branches that have commits you have not fetched. Current
-and locked worktrees remain protected. Ignored files do not block removal and are deleted with the
-worktree, as with native Git. Use --delete-remote to delete the target's
+and locked worktrees remain protected, including nested worktrees. Removing
+a parent with other nested worktrees requires --force and deletes their files.
+Index flags that may hide edits require review. Ignored files do not block
+removal and are deleted with the worktree, as with native Git. Use --delete-remote to delete the target's
 configured upstream. An upstream with a different name than the local branch,
 such as origin/release for a branch created from it, must be confirmed by
 typing its remote name, and cleanup filters never delete it.
@@ -95,7 +103,7 @@ With no arguments and no cleanup filters, an interactive picker is shown.`,
 func init() {
 	removeCmd.Flags().BoolP("dry-run", "n", false, "Preview what would be removed without making changes")
 	removeCmd.Flags().Bool("delete-remote", false, "Also delete each worktree branch's configured upstream branch")
-	removeCmd.Flags().Bool("force", false, "Allow explicit removal of dirty worktrees and commits without another retained ref; with --delete-remote, also unfetched remote commits")
+	removeCmd.Flags().Bool("force", false, "Allow explicit removal of nested worktree files, dirty worktrees and commits without another retained ref; with --delete-remote, also unfetched remote commits")
 	removeCmd.Flags().Bool("merged", false, "Select worktrees whose branches are fully merged into the cleanup base")
 	removeCmd.Flags().Bool("gone", false, "Select fully merged worktrees whose upstream is gone")
 	removeCmd.Flags().Bool("stale", false, "Select missing, unlocked worktree paths with attached branches")
@@ -104,28 +112,17 @@ func init() {
 }
 
 func runRemove(cmd *cobra.Command, args []string) error {
-	return runRemoveWithDefaults(cmd, args, false, true)
-}
-
-func runRemoveWithDefaults(cmd *cobra.Command, args []string, defaultDeleteRemote bool, allowFilters bool) error {
 	opts := removeOptions{
 		dryRun:       boolFlag(cmd, "dry-run"),
-		deleteRemote: defaultDeleteRemote || boolFlag(cmd, "delete-remote"),
+		deleteRemote: boolFlag(cmd, "delete-remote"),
 		force:        boolFlag(cmd, "force"),
 	}
 
-	filters := removeFilters{}
-	if allowFilters {
-		filters = removeFilters{
-			merged: boolFlag(cmd, "merged"),
-			gone:   boolFlag(cmd, "gone"),
-			stale:  boolFlag(cmd, "stale"),
-		}
-		if boolFlag(cmd, "sweep") {
-			filters.merged = true
-			filters.gone = true
-			filters.stale = true
-		}
+	sweep := boolFlag(cmd, "sweep")
+	filters := removeFilters{
+		merged: sweep || boolFlag(cmd, "merged"),
+		gone:   sweep || boolFlag(cmd, "gone"),
+		stale:  sweep || boolFlag(cmd, "stale"),
 	}
 
 	if len(args) > 0 && filters.any() {
@@ -436,9 +433,6 @@ type removalTarget struct {
 	branch       string
 	head         string
 	detached     bool
-	locked       bool
-	lockedReason string
-	prunable     bool
 	remote       string
 	remoteBranch string
 	upstreamRef  string
@@ -451,9 +445,6 @@ func newRemovalTargetFromEntry(entry worktree.Entry) removalTarget {
 		branch:       entry.Branch,
 		head:         entry.Head,
 		detached:     entry.Detached,
-		locked:       entry.Locked,
-		lockedReason: entry.LockedReason,
-		prunable:     entry.Prunable,
 		remote:       remote,
 		remoteBranch: remoteBranch,
 		upstreamRef:  upstreamRef,
@@ -537,9 +528,9 @@ func renderRemovalPlan(items []removalItem, opts removeOptions, cleanup bool) st
 		notes = append(notes, ui.Yellow("Ignored files, including .env files and build output, are deleted with the worktree."))
 	}
 	if opts.force && opts.deleteRemote {
-		notes = append(notes, ui.Red("FORCE: dirty files, commits without another retained ref, and unfetched commits on deleted remote branches may be lost."))
+		notes = append(notes, ui.Red("FORCE: nested worktree files, dirty files, commits without another retained ref, and unfetched commits on deleted remote branches may be lost."))
 	} else if opts.force {
-		notes = append(notes, ui.Red("FORCE: dirty files and commits without another retained ref may be lost."))
+		notes = append(notes, ui.Red("FORCE: nested worktree files, dirty files and commits without another retained ref may be lost."))
 	}
 	if opts.deleteRemote {
 		notes = append(notes, ui.Red("Only configured upstream branches shown in the plan will be deleted."))
@@ -630,7 +621,7 @@ func executeRemovalItems(items []removalItem, opts removeOptions, cleanup bool) 
 			err = pruneStaleWorktree(item.Target)
 		default:
 			itemOpts := opts
-			itemOpts.force = opts.force || item.force
+			itemOpts.confirmedDiscard = item.force
 			err = removeSingleWorktree(item.Target, itemOpts, cleanup)
 		}
 		if err != nil {
@@ -681,22 +672,50 @@ func pruneStaleWorktree(target removalTarget) error {
 	})
 }
 
-func preflightRemoveHook(target removalTarget) (bool, error) {
-	if currentRoot, err := currentWorktreeRoot(); err == nil && samePath(target.path, currentRoot) {
+// refreshRemovalTarget rechecks the registration and reports whether a
+// checkout exists where hooks can safely run. Missing paths have no hooks.
+func refreshRemovalTarget(target *removalTarget, force bool) (bool, error) {
+	entries, err := worktree.List()
+	if err != nil {
+		return false, err
+	}
+	entry := worktree.FindByPath(entries, target.path)
+	if entry == nil || entry.Path != target.path || entry.Branch != target.branch || entry.Detached != target.detached {
+		return false, fmt.Errorf("worktree changed since selection: %s", target.path)
+	}
+	currentRoot, _ := currentWorktreeRoot()
+	if samePath(target.path, currentRoot) {
 		return false, fmt.Errorf("cannot remove current worktree %q", target.path)
 	}
+	for _, other := range entries {
+		if target.hasBranch() && other.Branch == target.branch && other.Path != target.path {
+			return false, fmt.Errorf("branch %s is also checked out at %s", target.branch, other.Path)
+		}
+		if other.Path == target.path || !pathWithin(target.path, other.Path) {
+			continue
+		}
+		switch {
+		case other.Locked:
+			return false, fmt.Errorf("cannot remove %q: contains worktree %q which is locked", target.path, other.Path)
+		case samePath(other.Path, currentRoot):
+			return false, fmt.Errorf("cannot remove %q: contains current worktree %q", target.path, other.Path)
+		case !force:
+			return false, fmt.Errorf("cannot remove %q: contains worktree %q; use --force to discard its files", target.path, other.Path)
+		}
+	}
 
-	if target.locked {
-		if target.lockedReason != "" {
-			return false, fmt.Errorf("cannot remove locked worktree %q: %s", target.path, target.lockedReason)
+	if entry.Locked {
+		if entry.LockedReason != "" {
+			return false, fmt.Errorf("cannot remove locked worktree %q: %s", target.path, entry.LockedReason)
 		}
 		return false, fmt.Errorf("cannot remove locked worktree %q", target.path)
 	}
 
-	if target.prunable {
-		return false, nil
+	fresh := newRemovalTargetFromEntry(*entry)
+	if fresh.remote != target.remote || fresh.remoteBranch != target.remoteBranch {
+		return false, fmt.Errorf("upstream changed since selection: %s", target.path)
 	}
-
+	*target = fresh
 	if _, err := os.Stat(target.path); err != nil {
 		if os.IsNotExist(err) {
 			return false, nil
@@ -704,6 +723,12 @@ func preflightRemoveHook(target removalTarget) (bool, error) {
 		return false, err
 	}
 
+	if entry.Prunable {
+		return false, fmt.Errorf("worktree %s is marked prunable but its path still exists; inspect its files and run git wt repair %s before removal", target.path, shellQuote(target.path))
+	}
+	if err := worktree.VerifyCheckout(context.Background(), *entry); err != nil {
+		return false, err
+	}
 	return true, nil
 }
 
@@ -711,10 +736,14 @@ func preflightRemoveHook(target removalTarget) (bool, error) {
 // removal needs. It runs before confirmation and again after before-remove
 // hooks, which may change the worktree.
 func checkRemoval(target removalTarget, opts removeOptions, cleanup bool) (branchHead string, deletions []remoteDeletion, err error) {
-	if _, err := preflightRemoveHook(target); err != nil {
+	if _, err := refreshRemovalTarget(&target, opts.force); err != nil {
 		return "", nil, err
 	}
 	if target.hasBranch() {
+		if err := protectBareHead(target.branch, false); err != nil {
+			return "", nil, err
+		}
+
 		branchHead, err = git.Query("rev-parse", "--verify", "refs/heads/"+target.branch)
 		if err != nil {
 			return "", nil, err
@@ -723,13 +752,13 @@ func checkRemoval(target removalTarget, opts removeOptions, cleanup bool) (branc
 	// Collect everything a removal would discard, so one confirmation covers it.
 	var problems []string
 	deleteRemote := target.deletesRemote(opts, cleanup)
-	if !opts.force {
+	if !opts.discardChanges() {
 		if err := addUnsafeRemoval(&problems, validateRemovalSafety(target, deleteRemote, cleanup)); err != nil {
 			return "", nil, err
 		}
 	}
 	if deleteRemote {
-		deletions, err = planRemoteDeletions(target, branchHead, opts.force)
+		deletions, err = planRemoteDeletions(target, branchHead, opts.discardChanges())
 		if err := addUnsafeRemoval(&problems, err); err != nil {
 			return "", nil, err
 		}
@@ -743,22 +772,20 @@ func checkRemoval(target removalTarget, opts removeOptions, cleanup bool) (branc
 func removeSingleWorktree(target removalTarget, opts removeOptions, cleanup bool) error {
 	name := filepath.Base(target.path)
 
-	runHooks, err := preflightRemoveHook(target)
+	beforeHooks, err := hook.Load(hook.BeforeRemove)
 	if err != nil {
 		return err
 	}
-
-	var beforeHooks, afterHooks []string
+	afterHooks, err := hook.Load(hook.AfterRemove)
+	if err != nil {
+		return err
+	}
+	runHooks := len(beforeHooks) > 0 || len(afterHooks) > 0
 	if runHooks {
-		beforeHooks, err = hook.Load(hook.BeforeRemove)
+		runHooks, err = refreshRemovalTarget(&target, opts.force)
 		if err != nil {
 			return err
 		}
-		afterHooks, err = hook.Load(hook.AfterRemove)
-		if err != nil {
-			return err
-		}
-		runHooks = len(beforeHooks) > 0 || len(afterHooks) > 0
 	}
 
 	var bareRoot string
@@ -781,33 +808,14 @@ func removeSingleWorktree(target removalTarget, opts removeOptions, cleanup bool
 		}
 	}
 
-	// Hooks and interactive selection may have taken time. Re-read identity and
-	// safety immediately before removing anything.
-	entries, err := worktree.List()
-	if err != nil {
-		return err
-	}
-	entry := worktree.FindByPath(entries, target.path)
-	if entry == nil || entry.Branch != target.branch || entry.Detached != target.detached {
-		return fmt.Errorf("worktree changed since selection: %s", target.path)
-	}
-	fresh := newRemovalTargetFromEntry(*entry)
-	for _, other := range entries {
-		if target.hasBranch() && other.Branch == target.branch && other.Path != target.path {
-			return fmt.Errorf("branch %s is also checked out at %s", target.branch, other.Path)
-		}
-	}
-	if fresh.remote != target.remote || fresh.remoteBranch != target.remoteBranch {
-		return fmt.Errorf("upstream changed since selection: %s", target.path)
-	}
-	branchHead, deletions, err := checkRemoval(fresh, opts, cleanup)
+	branchHead, deletions, err := checkRemoval(target, opts, cleanup)
 	if err != nil {
 		return err
 	}
 	deleteRemote := target.deletesRemote(opts, cleanup)
 	if err := ui.SpinWithOutputContext(fmt.Sprintf("Removing worktree %s", ui.Accent(name)), func(ctx context.Context, w io.Writer) error {
 		args := []string{"worktree", "remove"}
-		if opts.force {
+		if opts.discardChanges() {
 			args = append(args, "--force")
 		}
 		return git.RunToContext(ctx, w, append(args, "--", target.path)...)
@@ -860,7 +868,7 @@ func deleteRemoteBranches(branch, remote string, deletions []remoteDeletion) err
 			}
 			return git.RunToContext(ctx, w, append(args, "push", "--force-with-lease=refs/heads/"+branch+":"+deletion.head, remote, ":refs/heads/"+branch)...)
 		}); err != nil {
-			return fmt.Errorf("local worktree removed, but remote deletion failed for %s at %s: %w", remoteBranch, deletion.url, err)
+			return fmt.Errorf("local worktree removed, but remote deletion failed for %s at push destination %d: %w", remoteBranch, i+1, err)
 		}
 	}
 	return nil

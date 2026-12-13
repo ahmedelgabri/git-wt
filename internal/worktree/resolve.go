@@ -128,6 +128,43 @@ func displayNames(entries []Entry) []string {
 	return out
 }
 
+// VerifyCheckout checks both sides of the registration. Git can still list a
+// worktree after another checkout has taken its place on disk.
+func VerifyCheckout(ctx context.Context, entry Entry) error {
+	common, err := git.QueryPathInContext(ctx, "", "rev-parse", "--path-format=absolute", "--git-common-dir")
+	if err != nil {
+		return err
+	}
+	mismatch := fmt.Errorf("worktree path %q does not match its registration; inspect it and run git wt repair", entry.Path)
+	// Compare complete records rather than splitting paths that may contain newlines.
+	paths, err := git.QueryPathInContext(ctx, entry.Path, "rev-parse", "--path-format=absolute", "--git-common-dir", "--show-toplevel")
+	if err != nil || paths != common+"\n"+entry.Path {
+		return mismatch
+	}
+	private, err := git.QueryPathInContext(ctx, entry.Path, "rev-parse", "--absolute-git-dir")
+	if err != nil {
+		return mismatch
+	}
+	if private != common {
+		link, err := os.ReadFile(filepath.Join(private, "gitdir"))
+		if err != nil {
+			return mismatch
+		}
+		target := strings.TrimSuffix(string(link), "\n")
+		if !filepath.IsAbs(target) {
+			target = filepath.Join(private, target)
+		}
+		if target != filepath.Join(entry.Path, ".git") {
+			return mismatch
+		}
+	}
+	branch, err := git.QueryInContext(ctx, entry.Path, "branch", "--show-current")
+	if err != nil || branch != entry.Branch {
+		return mismatch
+	}
+	return nil
+}
+
 // BareRoot returns the root directory of the bare repo structure (parent of .bare/).
 func BareRoot() (string, error) {
 	commonDir, err := git.QueryPath("rev-parse", "--git-common-dir")

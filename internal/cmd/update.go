@@ -24,7 +24,7 @@ fetch.pruneTags, remote.<name>.pruneTags, pull.rebase, and pull.ff.`,
 	SilenceErrors: true,
 	RunE: func(cmd *cobra.Command, args []string) error {
 		var defaultBranch string
-		var entryPath string
+		var entry *worktree.Entry
 
 		if err := ui.RunSteps([]ui.Step{{
 			Message:    "Fetching from all remotes",
@@ -39,7 +39,7 @@ fetch.pruneTags, remote.<name>.pruneTags, pull.rebase, and pull.ff.`,
 				remote := worktree.DefaultRemote()
 				defaultBranch = worktree.DefaultBranch(remote)
 				if defaultBranch == "" {
-					return fmt.Errorf("could not determine the default branch from remote %q", remote)
+					return fmt.Errorf("could not determine the default branch from remote %q", git.RedactURLs(remote))
 				}
 
 				entries, err := worktree.List()
@@ -47,12 +47,11 @@ fetch.pruneTags, remote.<name>.pruneTags, pull.rebase, and pull.ff.`,
 					return err
 				}
 
-				entry := worktree.FindByBranch(entries, defaultBranch)
+				entry = worktree.FindByBranch(entries, defaultBranch)
 				if entry == nil {
 					// Printing here would corrupt the running task UI; say it all in the error.
 					return fmt.Errorf("no worktree for default branch %q; create it with: git wt add %s %s", defaultBranch, shellQuote(defaultBranch), shellQuote(defaultBranch))
 				}
-				entryPath = entry.Path
 				return nil
 			},
 		}}); err != nil {
@@ -60,10 +59,13 @@ fetch.pruneTags, remote.<name>.pruneTags, pull.rebase, and pull.ff.`,
 		}
 
 		return ui.RunSteps([]ui.Step{{
-			Message:    fmt.Sprintf("Updating %s in %s", ui.Accent(defaultBranch), ui.Muted(entryPath)),
+			Message:    fmt.Sprintf("Updating %s in %s", ui.Accent(defaultBranch), ui.Muted(entry.Path)),
 			ShowOutput: true,
 			Run: func(ctx context.Context, w io.Writer) error {
-				return git.RunInToContext(ctx, entryPath, w, "pull")
+				if err := worktree.VerifyCheckout(ctx, *entry); err != nil {
+					return err
+				}
+				return git.RunInToContext(ctx, entry.Path, w, "pull")
 			},
 		}})
 	},

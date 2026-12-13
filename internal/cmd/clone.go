@@ -139,7 +139,7 @@ func runClone(cmd *cobra.Command, args []string) (resultErr error) {
 		},
 	}}); err != nil {
 		if !cloned {
-			return fmt.Errorf("clone %s: %w", repoURL, err)
+			return fmt.Errorf("clone failed: %w", err)
 		}
 		return err
 	}

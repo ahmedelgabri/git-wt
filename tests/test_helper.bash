@@ -5,8 +5,8 @@
 # Use GIT_WT env var if set, otherwise build from source
 if [[ -z ${GIT_WT:-} ]]; then
 	GIT_WT="${BATS_TEST_DIRNAME}/../git-wt"
-	# Build from Go source if the binary doesn't exist or is stale
-	if [[ ! -x $GIT_WT ]] || find "${BATS_TEST_DIRNAME}/.." \( -name '*.go' -o -name 'go.mod' -o -name 'go.sum' \) -newer "$GIT_WT" -print -quit | grep -q .; then
+	# SKILL.md is compiled into the binary by skills/embed.go.
+	if [[ ! -x $GIT_WT || ${BATS_TEST_DIRNAME}/../skills/git-wt/SKILL.md -nt $GIT_WT ]] || find "${BATS_TEST_DIRNAME}/.." \( -name '*.go' -o -name 'go.mod' -o -name 'go.sum' \) -newer "$GIT_WT" -print -quit | grep -q .; then
 		(cd "${BATS_TEST_DIRNAME}/.." && go build -o git-wt ./cmd/git-wt/) || {
 			echo "Failed to build git-wt binary" >&2
 			exit 1

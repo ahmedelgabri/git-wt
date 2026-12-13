@@ -138,6 +138,107 @@ teardown() { teardown_test_env; }
 	[ -f feature/unpushed.txt ]
 }
 
+@test "remove: protects tracked edits hidden by index flags, including during cleanup" {
+	init_bare_repo_with_remote repo
+	cd repo
+	create_worktree_existing main main
+	(cd main && create_commit tracked)
+	for flag in assume-unchanged skip-worktree; do
+		create_worktree "$flag" "$flag"
+		command git push -qu origin "$flag"
+		command git -C "$flag" update-index "--$flag" tracked
+		echo precious >"$flag/tracked"
+		run "$GIT_WT" remove "$flag" <<<y
+		[ "$status" -ne 0 ]
+		[[ "$output" == *"index"* ]]
+	done
+	"$GIT_WT" remove --sweep <<<cleanup
+	for flag in assume-unchanged skip-worktree; do
+		[ "$(head -1 "$flag/tracked")" = precious ]
+		[ "$(command git -C "$flag" ls-files -v tracked)" != "H tracked" ]
+	done
+}
+
+@test "remove: absent skip-worktree files do not block removal" {
+	init_bare_repo
+	create_worktree_existing main main
+	(cd main && create_commit tracked)
+	create_worktree sparse sparse
+	command git -C sparse update-index --skip-worktree tracked
+	rm sparse/tracked
+	"$GIT_WT" remove sparse <<<y
+	[ ! -d sparse ]
+}
+
+@test "remove: only --force permits removing a parent with an unlocked nested worktree" {
+	init_bare_repo
+	create_worktree outer parent
+	create_worktree outer/inner child
+	echo 'inner/' >>.bare/info/exclude
+	echo precious >outer/inner/note
+
+	run "$GIT_WT" remove outer <<<y
+	[ "$status" -ne 0 ]
+	[[ "$output" == *"contains worktree"* ]]
+	[ -f outer/inner/note ]
+
+	cd outer/inner
+	run "$GIT_WT" remove --force outer <<<y
+	[ "$status" -ne 0 ]
+	[[ "$output" == *"contains current worktree"* ]]
+	cd "$TEST_DIR"
+	[ -f outer/inner/note ]
+
+	run "$GIT_WT" remove --force outer <<<y
+	[ "$status" -eq 0 ]
+	[ ! -d outer ]
+	assert_branch_not_exists parent
+	assert_branch_exists child
+}
+
+@test "remove: a locked nested worktree survives parent removal even with force" {
+	init_bare_repo
+	create_worktree outer parent
+	create_worktree outer/inner child
+	command git worktree lock outer/inner
+	echo 'inner/' >>.bare/info/exclude
+	echo precious >outer/inner/note
+	command git config wt.beforeremove 'touch "$TEST_DIR/ran"'
+	for mode in normal force; do
+		args=(outer)
+		if [[ "$mode" = force ]]; then args+=(--force); fi
+		run "$GIT_WT" remove "${args[@]}" <<<y
+		[ "$status" -ne 0 ]
+		[[ "$output" == *"contains worktree"* ]]
+		[ -f outer/inner/note ]
+		[ ! -e ran ]
+	done
+}
+
+@test "remove: rechecks for a nested worktree created by a hook" {
+	init_bare_repo
+	create_worktree outer parent
+	command git config wt.beforeremove 'git worktree add -q -b child inner'
+	run "$GIT_WT" remove outer <<<y
+	[ "$status" -ne 0 ]
+	[[ "$output" == *"contains worktree"* ]]
+	[ -f outer/inner/.git ]
+}
+
+@test "remove: rejects a replacement repository before running hooks" {
+	init_bare_repo
+	create_worktree feature feature
+	mv feature moved
+	init_repo feature
+	command git config wt.beforeremove 'touch "$TEST_DIR/ran"'
+	run "$GIT_WT" remove --force feature <<<y
+	[ "$status" -ne 0 ]
+	[[ "$output" == *"git wt repair"* ]]
+	[ ! -e ran ]
+	[ -d feature/.git ]
+	assert_branch_exists feature
+}
+
 @test "remove: explicit unique commits require force" {
 	init_bare_repo repo
 	cd repo

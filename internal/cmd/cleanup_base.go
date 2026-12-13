@@ -46,7 +46,7 @@ func resolveCleanupBase(ctx context.Context) (cleanupBase, error) {
 			return cleanupBase{}, err
 		}
 		if base == "" {
-			return cleanupBase{}, fmt.Errorf("cannot determine cleanup base from remote %q; %s", remote, remedy)
+			return cleanupBase{}, fmt.Errorf("cannot determine cleanup base from remote %q; %s", git.RedactURLs(remote), remedy)
 		}
 	}
 	ref := base

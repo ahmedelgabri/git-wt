@@ -61,11 +61,11 @@ func findRemovalCandidates(ctx context.Context, entries []worktree.Entry, filter
 			continue
 		}
 
-		dirty, err := worktreeDirtyContext(ctx, entry.Path)
+		blocker, err := removalBlocker(ctx, entry.Path)
 		if err != nil {
 			return nil, err
 		}
-		if dirty {
+		if blocker != "" {
 			continue
 		}
 
@@ -122,16 +122,36 @@ func pruneReason(entry worktree.Entry) (string, bool) {
 	return "missing worktree path", true
 }
 
-func worktreeDirty(path string) (bool, error) {
-	return worktreeDirtyContext(context.Background(), path)
-}
-
-func worktreeDirtyContext(ctx context.Context, path string) (bool, error) {
+func removalBlocker(ctx context.Context, path string) (string, error) {
 	out, err := git.QueryInContext(ctx, path, "status", "--porcelain", "--untracked-files=all")
 	if err != nil {
-		return false, err
+		return "", err
 	}
-	return strings.TrimSpace(out) != "", nil
+	if out != "" {
+		return "contains local files or changes", nil
+	}
+
+	// Status trusts index flags that can hide local edits. Don't clear them in
+	// the user's index, and don't block sparse paths that have no file to lose.
+	files, err := git.QueryRawInContext(ctx, path, "ls-files", "-v", "-z")
+	if err != nil {
+		return "", err
+	}
+	for record := range strings.SplitSeq(files, "\x00") {
+		flag, name, ok := strings.Cut(record, " ")
+		if !ok || flag == "H" {
+			continue
+		}
+		if flag == "S" || flag == "s" {
+			if _, err := os.Lstat(filepath.Join(path, name)); os.IsNotExist(err) {
+				continue
+			} else if err != nil {
+				return "", err
+			}
+		}
+		return fmt.Sprintf("has index flags that may hide changes to %q (ls-files -v: %s)", name, flag), nil
+	}
+	return "", nil
 }
 
 func upstreamGone(path, branch string) (bool, error) {

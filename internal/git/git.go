@@ -33,7 +33,7 @@ func Debug() bool { return debug() }
 
 func execGit(opts ExecOptions, args ...string) (string, error) {
 	if opts.Mutating && debug() {
-		msg := formatDebugCommand(opts.Dir, args)
+		msg := RedactURLs(formatDebugCommand(opts.Dir, args))
 		if opts.StreamTo != nil {
 			fmt.Fprintln(opts.StreamTo, msg)
 		} else {
@@ -54,12 +54,14 @@ func execGit(opts ExecOptions, args ...string) (string, error) {
 	}
 
 	if opts.StreamTo != nil {
-		cmd.Stdout = opts.StreamTo
-		cmd.Stderr = opts.StreamTo
+		output := &diagnosticWriter{dest: opts.StreamTo}
+		cmd.Stdout = output
+		cmd.Stderr = output
 		if cmd.Stdin == nil {
 			cmd.Stdin = os.Stdin
 		}
-		return "", ignoreHelperWait(cmd, cmd.Run())
+		err := ignoreHelperWait(cmd, cmd.Run())
+		return "", errors.Join(err, output.flush())
 	}
 
 	if opts.Capture {
@@ -73,7 +75,10 @@ func execGit(opts ExecOptions, args ...string) (string, error) {
 		err = ignoreHelperWait(cmd, err)
 		var exitErr *exec.ExitError
 		if errors.As(err, &exitErr) && len(exitErr.Stderr) > 0 {
-			err = fmt.Errorf("git %s: %s: %w", strings.Join(args, " "), strings.TrimSpace(string(exitErr.Stderr)), err)
+			err = fmt.Errorf("git: %s: %w", RedactURLs(strings.TrimSpace(string(exitErr.Stderr))), err)
+		}
+		if opts.Combined && err != nil {
+			return RedactURLs(strings.TrimSpace(string(out))), err
 		}
 		if opts.Raw {
 			return string(out), err
@@ -177,6 +182,11 @@ func RunIn(dir string, args ...string) error {
 // an optional context.
 func RunInContext(ctx context.Context, dir string, args ...string) error {
 	_, err := execGit(ExecOptions{Dir: dir, Mutating: true, Context: ctx}, args...)
+	return err
+}
+
+func RunInWithInput(dir string, input io.Reader, args ...string) error {
+	_, err := execGit(ExecOptions{Dir: dir, Mutating: true, Stdin: input}, args...)
 	return err
 }
 

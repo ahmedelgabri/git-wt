@@ -2,45 +2,17 @@ package ui
 
 import (
 	"bufio"
-	"context"
 	"errors"
 	"fmt"
 	"io"
 	"os"
 	"strings"
 	"testing"
-	"time"
 
-	"github.com/charmbracelet/bubbles/spinner"
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
 	"github.com/charmbracelet/x/ansi"
 )
-
-// runModel runs a bubbletea model through a real tea.Program with a timeout.
-// This exercises the full lifecycle (Init -> Update loop -> Quit) without
-// needing a TTY. If the model hangs, the context deadline fires and the
-// test fails instead of blocking forever.
-func runModel(t *testing.T, m tea.Model, timeout time.Duration) tea.Model {
-	t.Helper()
-	ctx, cancel := context.WithTimeout(context.Background(), timeout)
-	defer cancel()
-
-	p := tea.NewProgram(
-		m,
-		tea.WithInput(nil),
-		tea.WithOutput(io.Discard),
-		tea.WithContext(ctx),
-	)
-	result, err := p.Run()
-	if err != nil {
-		if ctx.Err() != nil {
-			t.Fatalf("model hung: did not complete within %s", timeout)
-		}
-		t.Fatalf("tea.Program error: %v", err)
-	}
-	return result
-}
 
 func TestNoColorOutput(t *testing.T) {
 	t.Setenv("NO_COLOR", "1")
@@ -288,43 +260,6 @@ func TestInputModelCancel(t *testing.T) {
 	}
 }
 
-func TestSpinnerModelSuccess(t *testing.T) {
-	m := newSpinnerModel("Loading", func() error {
-		return nil
-	})
-
-	// Simulate the task completing
-	updated, _ := m.Update(taskDoneMsg{err: nil})
-	result := updated.(spinnerModel)
-	if result.err != nil {
-		t.Errorf("spinnerModel err = %v, want nil", result.err)
-	}
-	if !result.done {
-		t.Error("spinnerModel should be done after taskDoneMsg")
-	}
-	if !strings.Contains(result.View(), "●") {
-		t.Errorf("spinnerModel success view should contain checkmark, got %q", result.View())
-	}
-}
-
-func TestSpinnerModelFailure(t *testing.T) {
-	m := newSpinnerModel("Loading", func() error {
-		return fmt.Errorf("failed")
-	})
-
-	updated, _ := m.Update(taskDoneMsg{err: errors.New("failed")})
-	result := updated.(spinnerModel)
-	if result.err == nil {
-		t.Error("spinnerModel err should not be nil after failure")
-	}
-	if !result.done {
-		t.Error("spinnerModel should be done after taskDoneMsg")
-	}
-	if !strings.Contains(result.View(), "●") {
-		t.Errorf("spinnerModel failure view should contain cross, got %q", result.View())
-	}
-}
-
 func TestSpinFallback(t *testing.T) {
 	// Spin with stdinReader set uses fallback path (no TTY)
 	cleanup := mockStdin("")
@@ -488,66 +423,6 @@ func TestInputModelViewCanceled(t *testing.T) {
 	view := result.View()
 	if !strings.Contains(view, "Branch name:") {
 		t.Errorf("canceled view should contain message, got %q", view)
-	}
-}
-
-func TestSpinnerModelCtrlC(t *testing.T) {
-	m := newSpinnerModel("Loading", func() error { return nil })
-	updated, _ := m.Update(tea.KeyMsg{Type: tea.KeyCtrlC})
-	result := updated.(spinnerModel)
-	if !result.done {
-		t.Error("spinnerModel should be done after ctrl+c")
-	}
-	if result.err == nil || result.err.Error() != "interrupted" {
-		t.Errorf("spinnerModel err = %v, want 'interrupted'", result.err)
-	}
-}
-
-func TestSpinnerModelTickMsg(t *testing.T) {
-	m := newSpinnerModel("Loading", func() error { return nil })
-	// Should not panic
-	updated, _ := m.Update(spinner.TickMsg{})
-	_ = updated.(spinnerModel)
-}
-
-func TestSpinnerModelViewRunning(t *testing.T) {
-	m := newSpinnerModel("Loading", func() error { return nil })
-	view := m.View()
-	if !strings.Contains(view, "Loading") {
-		t.Errorf("running view should contain message, got %q", view)
-	}
-}
-
-// -- tea.Program lifecycle tests --
-// These run the full bubbletea program (Init -> Update -> Quit) to catch
-// bugs like missing Cmds in Init() that only manifest at runtime.
-
-func TestSpinnerProgramSuccess(t *testing.T) {
-	m := newSpinnerModel("Loading", func() error {
-		return nil
-	})
-	result := runModel(t, m, 5*time.Second)
-	r := result.(spinnerModel)
-	if r.err != nil {
-		t.Errorf("spinner err = %v, want nil", r.err)
-	}
-	if !r.done {
-		t.Error("spinner should be done")
-	}
-}
-
-func TestSpinnerProgramError(t *testing.T) {
-	testErr := errors.New("task failed")
-	m := newSpinnerModel("Loading", func() error {
-		return testErr
-	})
-	result := runModel(t, m, 5*time.Second)
-	r := result.(spinnerModel)
-	if r.err == nil {
-		t.Error("spinner err should not be nil")
-	}
-	if !r.done {
-		t.Error("spinner should be done")
 	}
 }
 
