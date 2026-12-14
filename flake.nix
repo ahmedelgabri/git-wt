@@ -30,11 +30,11 @@
           default = self'.packages.git-wt;
           git-wt = pkgs.buildGoModule {
             pname = "git-wt";
-            version = "3.1.0";
+            version = "3.1.1";
 
             src = lib.cleanSource ./.;
 
-            vendorHash = "sha256-4oGxkBdKUARLPbsl0lUdTZ3x4tyYD014dBaB6tyxI1w=";
+            vendorHash = "sha256-4/YKaHt7YdVq7uuCWxatYcM9vvrp22HX/CG2MkMBpMQ=";
 
             ldflags = [
               "-s"
