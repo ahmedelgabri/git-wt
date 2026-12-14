@@ -93,7 +93,9 @@ jobs:
             -o git-2.38.0.tar.xz
           echo "923eade26b1814de78d06bda8e0a9f5da8b7c4b304b3f9050ffb464f0310320a  git-2.38.0.tar.xz" | shasum -a 256 -c -
           tar xf git-2.38.0.tar.xz
-          make -C git-2.38.0 -j2 NO_CURL=YesPlease NO_EXPAT=YesPlease \
+          # Git 2.38 uses thread_local as a struct name, a reserved keyword in C23.
+          make -C git-2.38.0 -j2 CFLAGS="-g -O2 -Wall -std=gnu17" \
+            NO_CURL=YesPlease NO_EXPAT=YesPlease \
             NO_GETTEXT=YesPlease NO_TCLTK=YesPlease NO_OPENSSL=YesPlease git
           echo "GIT_WT_OLD_GIT=$RUNNER_TEMP/git-2.38.0/git" >> "$GITHUB_ENV"
 
