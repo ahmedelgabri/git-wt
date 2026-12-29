@@ -281,7 +281,19 @@ Hooks apply to `add` and `remove`, not `clone` or `migrate`. See the [hook refer
 
 ## Coding agents
 
-Install [agent instructions](https://agentskills.io/) for git-wt:
+By default, `git wt clone` and `git wt migrate` install the [git-wt skill](https://agentskills.io/) in both locations at the project root, next to `.bare/` and outside your branch worktrees:
+
+- `.agents/skills/git-wt/SKILL.md`
+- `.claude/skills/git-wt/SKILL.md`
+
+To skip both installations, pass `--no-skill`:
+
+```bash
+git wt clone --no-skill https://github.com/user/repo.git
+git wt migrate --no-skill
+```
+
+To install the skill for all your projects, run:
 
 ```bash
 git wt agent-skill

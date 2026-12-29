@@ -37,6 +37,7 @@ type migratePlan struct {
 	defaultBranch string
 	defaultRemote string
 	config        migrationConfigState
+	installSkill  bool
 }
 
 func runMigrate(cmd *cobra.Command, args []string) error {
@@ -59,6 +60,7 @@ func runMigrate(cmd *cobra.Command, args []string) error {
 	if err != nil {
 		return err
 	}
+	plan.installSkill = !boolFlag(cmd, "no-skill")
 	fmt.Println(renderMigrationPlan(plan, dryRun))
 	fmt.Println()
 	if dryRun {
@@ -102,6 +104,9 @@ func runMigrate(cmd *cobra.Command, args []string) error {
 	} else {
 		ui.Success("Migration complete")
 	}
+	if plan.installSkill {
+		installProjectSkills(repoRoot)
+	}
 	branches := []treeBranch{{plan.currentBranch, "current branch"}}
 	hints := []commandHint{
 		{Action: "Open your worktree", Command: "cd " + shellQuote(filepath.Join(repoRoot, plan.currentBranch))},
@@ -135,6 +140,9 @@ func renderMigrationPlan(plan migratePlan, dryRun bool) string {
 		ui.Subtle("Files are moved in place, not copied; no extra disk space is needed."),
 		ui.Yellow("Stop editors, builds, and other Git commands before continuing."),
 		ui.Subtle("If migration is interrupted, run git wt migrate again to restore the original layout."),
+	}
+	if plan.installSkill {
+		notes = append(notes, ui.Subtle("The git-wt skill will be installed in .agents/skills and .claude/skills at the project root."))
 	}
 	if dryRun {
 		notes = append([]string{ui.Yellow("[DRY RUN] Preview only")}, notes...)

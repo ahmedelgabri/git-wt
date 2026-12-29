@@ -15,6 +15,9 @@ teardown() {
 	cd myrepo
 	create_commit "file.txt"
 
+	mkdir -p .claude/skills/git-wt
+	echo custom >.claude/skills/git-wt/SKILL.md
+
 	# Run migrate with 'y' confirmation
 	echo "y" | "$GIT_WT" migrate
 
@@ -22,6 +25,19 @@ teardown() {
 	[ -d "$TEST_DIR/myrepo/.bare" ]
 	[ -f "$TEST_DIR/myrepo/.git" ]
 	[[ $(cat "$TEST_DIR/myrepo/.git") == "gitdir: ./.bare" ]]
+	assert_project_skills .
+	[ "$(<main/.claude/skills/git-wt/SKILL.md)" = custom ]
+}
+
+@test "migrate: --no-skill skips both project skills and omits them from the plan" {
+	init_repo myrepo
+	cd myrepo
+	run "$GIT_WT" migrate --no-skill <<<y
+	[ "$status" -eq 0 ]
+	[[ "$output" != *"git-wt skill"* ]]
+	[ -f main/.git ]
+	[ ! -e .agents ]
+	[ ! -e .claude ]
 }
 
 @test "migrate: creates worktree for current branch" {
@@ -195,6 +211,9 @@ teardown() {
 	run "$GIT_WT" migrate --dry-run
 	[ "$status" -eq 0 ]
 	[[ "$output" == *"DRY RUN"* ]]
+	[[ "$output" == *"git-wt skill"* ]]
+	[ ! -e .agents ]
+	[ ! -e .claude ]
 	[ -d "$TEST_DIR/myrepo/.git" ]
 	[ ! -d "$TEST_DIR/myrepo/.bare" ]
 }

@@ -27,6 +27,12 @@ setup_test_env() {
 	cd "$TEST_DIR" || exit 1
 }
 
+assert_project_skills() {
+	local root="$1" source="$BATS_TEST_DIRNAME/../skills/git-wt/SKILL.md"
+	cmp "$source" "$root/.agents/skills/git-wt/SKILL.md"
+	cmp "$source" "$root/.claude/skills/git-wt/SKILL.md"
+}
+
 # Initialize a standard git repo with an initial commit and a local "remote"
 # Usage: init_repo_with_remote [dirname]
 # Creates both the repo and a bare "origin" to simulate remote operations

@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/ahmedelgabri/git-wt/internal/ui"
 	"github.com/ahmedelgabri/git-wt/skills"
 	"github.com/spf13/cobra"
 )
@@ -40,6 +41,10 @@ func init() {
 	agentSkillCmd.Flags().Bool("force", false, "Overwrite an existing git-wt skill")
 	agentSkillCmd.Flags().Bool("print", false, "Print the skill markdown instead of installing")
 	rootCmd.AddCommand(agentSkillCmd)
+
+	for _, cmd := range []*cobra.Command{cloneCmd, migrateCmd} {
+		cmd.Flags().Bool("no-skill", false, "Skip installing the git-wt skill in .agents and .claude")
+	}
 }
 
 func runAgentSkill(cmd *cobra.Command, args []string) error {
@@ -62,6 +67,14 @@ func runAgentSkill(cmd *cobra.Command, args []string) error {
 		_, err = fmt.Fprintf(cmd.OutOrStdout(), "%s agent skill already installed at %s\n", agentSkillName, target)
 	}
 	return err
+}
+
+func installProjectSkills(root string) {
+	for _, dir := range []string{".agents", ".claude"} {
+		if _, _, err := installAgentSkill(filepath.Join(root, dir, "skills"), false); err != nil {
+			ui.Warnf("Could not install the %s agent skill: %v", agentSkillName, err)
+		}
+	}
 }
 
 func installAgentSkill(skillRoot string, force bool) (target string, installed bool, err error) {

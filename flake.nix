@@ -30,7 +30,7 @@
           default = self'.packages.git-wt;
           git-wt = pkgs.buildGoModule {
             pname = "git-wt";
-            version = "3.1.1";
+            version = "4.0.0";
 
             src = lib.cleanSource ./.;
 

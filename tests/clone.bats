@@ -79,6 +79,17 @@ SH
 	[ -d "$TEST_DIR/cloned-repo" ]
 	[ -d "$TEST_DIR/cloned-repo/.bare" ]
 	[ -f "$TEST_DIR/cloned-repo/.git" ]
+	assert_project_skills cloned-repo
+	[ -z "$(command git -C cloned-repo/main status --porcelain)" ]
+}
+
+@test "clone: --no-skill skips both project skills" {
+	init_repo source
+	run "$GIT_WT" clone --no-skill "$TEST_DIR/source" cloned
+	[ "$status" -eq 0 ]
+	[ -f cloned/main/.git ]
+	[ ! -e cloned/.agents ]
+	[ ! -e cloned/.claude ]
 }
 
 @test "clone: creates main worktree" {

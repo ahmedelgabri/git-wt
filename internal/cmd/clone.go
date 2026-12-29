@@ -169,6 +169,9 @@ func runClone(cmd *cobra.Command, args []string) (resultErr error) {
 		fmt.Printf("No worktree created. Use %s to create worktrees.\n", ui.Accent("git wt add"))
 	}
 
+	if !boolFlag(cmd, "no-skill") {
+		installProjectSkills(destination)
+	}
 	ui.Success("Repository cloned successfully")
 
 	var branches []treeBranch

@@ -78,7 +78,7 @@ git wt doctor
 # Show status for all worktrees
 git wt status
 
-# Install the agent skill
+# Install the agent skill for all projects
 git wt agent-skill
 
 # Sweep safe cleanup candidates
@@ -91,7 +91,9 @@ When you clone with `git wt clone`, you get:
 
 ```text
 repo/
+├── .agents/skills/git-wt/SKILL.md
 ├── .bare/          # Git data (bare repository)
+├── .claude/skills/git-wt/SKILL.md
 ├── .git            # Points to .bare
 └── main/           # Worktree for default branch
 ```
@@ -168,8 +170,13 @@ Native `git worktree` commands (`lock`, `unlock`, `move`, `prune`, `repair`) are
 
 ## Agent Skill
 
-Install an [Agent Skills](https://agentskills.io/)-compatible skill so coding
-agents can discover and use `git-wt` workflows:
+`git wt clone` and `git wt migrate` install the [git-wt skill](https://agentskills.io/)
+in both `.agents/skills` and `.claude/skills` at the project root, outside the
+worktrees. Pass `--no-skill` to either command to skip both installations.
+Migration still moves existing skill files into the current branch's worktree
+with the rest of your files.
+
+To install the skill for all projects, run:
 
 ```bash
 git wt agent-skill
